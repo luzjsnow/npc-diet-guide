@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">鼻咽食康</string>
+    <string name="title_activity_main">鼻咽食康</string>
+    <string name="package_name">com.luzjsnow.npcdiet</string>
+    <string name="custom_url_scheme">com.luzjsnow.npcdiet</string>
+</resources>

@@ -123,6 +123,10 @@ export interface PatientProfile {
   baselineWeightKg: number;
   activityLevel: ActivityLevel;
   regimenType: RegimenType;
+  /** 当前化疗周期序号（如第 1、2 周期） */
+  chemoCycleNumber?: number;
+  /** 最近一次化疗日期（YYYY-MM-DD），作为自动递增天数的锚点 */
+  lastChemoDate?: string;
   daysSinceChemo: number;
   concurrentRadiotherapy: boolean;
   radiotherapyWeek: number;
@@ -248,6 +252,12 @@ export interface AppState {
   activeDemoId: string | null;
   profile: PatientProfile;
   todayLog: DailySymptomLog;
+  /** 按日期归档的完整每日症状/饮水/红旗/备注记录 */
+  dailyLogs: Record<string, DailySymptomLog>;
+  /** 按日期归档的各餐菜名快照，方便日后回看当天吃了什么 */
+  dailyMealNames: Record<string, Partial<Record<MealSlot, string>>>;
+  /** 上次活跃日期（YYYY-MM-DD），用于跨天自动推进化疗天数与归档 */
+  lastActiveDate: string;
   history: WeightTrendRecord[];
   mealChecks: Record<string, Partial<Record<MealSlot, MealCheckStatus>>>;
   slotOverrides: Partial<Record<MealSlot, string>>;

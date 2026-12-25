@@ -1,3 +1,8 @@
+import {
+  deriveChemoDateFromDay,
+  formatIsoDate,
+  getLocalTodayIso,
+} from '../engine/dateArchive.ts';
 import type {
   AppState,
   DailySymptomLog,
@@ -10,14 +15,11 @@ import type {
 export function formatDateOffset(offsetDays: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return formatIsoDate(d);
 }
 
 export function getTodayDateString(): string {
-  return formatDateOffset(0);
+  return getLocalTodayIso();
 }
 
 export function createEmptySymptoms(): Record<SymptomKey, 0 | 1 | 2 | 3> {
@@ -47,6 +49,7 @@ export function isProfileComplete(profile: PatientProfile): boolean {
 }
 
 export function createBlankProfile(): PatientProfile {
+  const today = getTodayDateString();
   return {
     name: '',
     age: 0,
@@ -56,6 +59,8 @@ export function createBlankProfile(): PatientProfile {
     baselineWeightKg: 0,
     activityLevel: 'light',
     regimenType: 'concurrent_ccrt',
+    chemoCycleNumber: 1,
+    lastChemoDate: today,
     daysSinceChemo: 1,
     concurrentRadiotherapy: false,
     radiotherapyWeek: 0,
@@ -65,13 +70,13 @@ export function createBlankProfile(): PatientProfile {
     dislikesText: '',
     usingOnsOrTube: 'none',
     clinicianConfirmedTargets: false,
-    updatedAt: getTodayDateString(),
+    updatedAt: today,
   };
 }
 
-export function createBlankLog(): DailySymptomLog {
+export function createBlankLog(dateOverride?: string): DailySymptomLog {
   return {
-    date: getTodayDateString(),
+    date: dateOverride || getTodayDateString(),
     symptoms: createEmptySymptoms(),
     temperatureC: null,
     chokingOnLiquids: false,
@@ -87,12 +92,16 @@ export function createBlankLog(): DailySymptomLog {
 }
 
 export function createBlankAppState(fontScale: FontScaleMode = 'normal'): AppState {
+  const today = getTodayDateString();
   return {
     version: 1,
     hasCompletedOnboarding: false,
     activeDemoId: null,
     profile: createBlankProfile(),
-    todayLog: createBlankLog(),
+    todayLog: createBlankLog(today),
+    dailyLogs: {},
+    dailyMealNames: {},
+    lastActiveDate: today,
     history: [],
     mealChecks: {},
     slotOverrides: {},
@@ -120,6 +129,8 @@ export interface DemoScenario {
   history: WeightTrendRecord[];
 }
 
+const TODAY_ISO = getTodayDateString();
+
 export const DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: 'demo_neutropenia',
@@ -134,6 +145,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       baselineWeightKg: 62.0,
       activityLevel: 'light',
       regimenType: 'concurrent_ccrt',
+      chemoCycleNumber: 1,
+      lastChemoDate: deriveChemoDateFromDay(10, TODAY_ISO),
       daysSinceChemo: 10,
       concurrentRadiotherapy: true,
       radiotherapyWeek: 3,
@@ -143,10 +156,10 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       dislikesText: '香菜、韭菜',
       usingOnsOrTube: 'none',
       clinicianConfirmedTargets: false,
-      updatedAt: formatDateOffset(0),
+      updatedAt: TODAY_ISO,
     },
     todayLog: {
-      date: formatDateOffset(0),
+      date: TODAY_ISO,
       symptoms: {
         ...createEmptySymptoms(),
         mucositis: 1,
@@ -172,7 +185,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       { date: formatDateOffset(-3), weightKg: 61.1, intakePercent: 68, proteinLoggedG: 58, kcalLogged: 1250, topSymptom: '味觉差', topSeverity: 2, hadRedFlag: false },
       { date: formatDateOffset(-2), weightKg: 60.9, intakePercent: 64, proteinLoggedG: 55, kcalLogged: 1180, topSymptom: '口腔疼', topSeverity: 1, hadRedFlag: false },
       { date: formatDateOffset(-1), weightKg: 60.7, intakePercent: 70, proteinLoggedG: 61, kcalLogged: 1290, topSymptom: '口干', topSeverity: 2, hadRedFlag: false },
-      { date: formatDateOffset(0), weightKg: 60.5, intakePercent: 72, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口干', topSeverity: 2, hadRedFlag: false },
+      { date: TODAY_ISO, weightKg: 60.5, intakePercent: 72, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口干', topSeverity: 2, hadRedFlag: false },
     ],
   },
   {
@@ -188,6 +201,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       baselineWeightKg: 53.0,
       activityLevel: 'bedrest',
       regimenType: 'cisplatin_combo',
+      chemoCycleNumber: 1,
+      lastChemoDate: deriveChemoDateFromDay(2, TODAY_ISO),
       daysSinceChemo: 2,
       concurrentRadiotherapy: false,
       radiotherapyWeek: 0,
@@ -197,10 +212,10 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       dislikesText: '重油鱼腥',
       usingOnsOrTube: 'none',
       clinicianConfirmedTargets: false,
-      updatedAt: formatDateOffset(0),
+      updatedAt: TODAY_ISO,
     },
     todayLog: {
-      date: formatDateOffset(0),
+      date: TODAY_ISO,
       symptoms: {
         ...createEmptySymptoms(),
         nausea: 2,
@@ -225,7 +240,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       { date: formatDateOffset(-3), weightKg: 52.7, intakePercent: 88, proteinLoggedG: 60, kcalLogged: 1320, topSymptom: '没胃口', topSeverity: 1, hadRedFlag: false },
       { date: formatDateOffset(-2), weightKg: 52.5, intakePercent: 60, proteinLoggedG: 40, kcalLogged: 920, topSymptom: '恶心', topSeverity: 2, hadRedFlag: false },
       { date: formatDateOffset(-1), weightKg: 52.2, intakePercent: 52, proteinLoggedG: 36, kcalLogged: 820, topSymptom: '恶心', topSeverity: 2, hadRedFlag: false },
-      { date: formatDateOffset(0), weightKg: 52.0, intakePercent: 55, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '恶心', topSeverity: 2, hadRedFlag: false },
+      { date: TODAY_ISO, weightKg: 52.0, intakePercent: 55, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '恶心', topSeverity: 2, hadRedFlag: false },
     ],
   },
   {
@@ -241,6 +256,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       baselineWeightKg: 58.2,
       activityLevel: 'light',
       regimenType: 'concurrent_ccrt',
+      chemoCycleNumber: 2,
+      lastChemoDate: deriveChemoDateFromDay(12, TODAY_ISO),
       daysSinceChemo: 12,
       concurrentRadiotherapy: true,
       radiotherapyWeek: 5,
@@ -250,10 +267,10 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       dislikesText: '',
       usingOnsOrTube: 'ons',
       clinicianConfirmedTargets: false,
-      updatedAt: formatDateOffset(0),
+      updatedAt: TODAY_ISO,
     },
     todayLog: {
-      date: formatDateOffset(0),
+      date: TODAY_ISO,
       symptoms: {
         ...createEmptySymptoms(),
         mucositis: 3,
@@ -280,7 +297,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       { date: formatDateOffset(-3), weightKg: 56.8, intakePercent: 50, proteinLoggedG: 40, kcalLogged: 860, topSymptom: '口腔疼', topSeverity: 3, hadRedFlag: false },
       { date: formatDateOffset(-2), weightKg: 56.5, intakePercent: 46, proteinLoggedG: 38, kcalLogged: 810, topSymptom: '口腔疼', topSeverity: 3, hadRedFlag: false },
       { date: formatDateOffset(-1), weightKg: 56.2, intakePercent: 45, proteinLoggedG: 36, kcalLogged: 790, topSymptom: '口腔疼', topSeverity: 3, hadRedFlag: false },
-      { date: formatDateOffset(0), weightKg: 56.0, intakePercent: 48, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口腔疼', topSeverity: 3, hadRedFlag: true },
+      { date: TODAY_ISO, weightKg: 56.0, intakePercent: 48, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口腔疼', topSeverity: 3, hadRedFlag: true },
     ],
   },
   {
@@ -296,6 +313,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       baselineWeightKg: 58.5,
       activityLevel: 'light',
       regimenType: 'induction_tp_gp',
+      chemoCycleNumber: 1,
+      lastChemoDate: deriveChemoDateFromDay(16, TODAY_ISO),
       daysSinceChemo: 16,
       concurrentRadiotherapy: false,
       radiotherapyWeek: 0,
@@ -305,10 +324,10 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       dislikesText: '',
       usingOnsOrTube: 'none',
       clinicianConfirmedTargets: false,
-      updatedAt: formatDateOffset(0),
+      updatedAt: TODAY_ISO,
     },
     todayLog: {
-      date: formatDateOffset(0),
+      date: TODAY_ISO,
       symptoms: {
         ...createEmptySymptoms(),
         xerostomia: 1,
@@ -332,12 +351,12 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       { date: formatDateOffset(-3), weightKg: 58.2, intakePercent: 85, proteinLoggedG: 49, kcalLogged: 1360, topSymptom: '便秘', topSeverity: 1, hadRedFlag: false },
       { date: formatDateOffset(-2), weightKg: 58.1, intakePercent: 86, proteinLoggedG: 50, kcalLogged: 1390, topSymptom: '口干', topSeverity: 1, hadRedFlag: false },
       { date: formatDateOffset(-1), weightKg: 58.0, intakePercent: 84, proteinLoggedG: 47, kcalLogged: 1340, topSymptom: '口干', topSeverity: 1, hadRedFlag: false },
-      { date: formatDateOffset(0), weightKg: 58.0, intakePercent: 85, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口干', topSeverity: 1, hadRedFlag: false },
+      { date: TODAY_ISO, weightKg: 58.0, intakePercent: 85, proteinLoggedG: 0, kcalLogged: 0, topSymptom: '口干', topSeverity: 1, hadRedFlag: false },
     ],
   },
 ];
 
-/** 默认首访状态改为干净空白建档，不再直接塞入示例患者数据 */
+/** 默认首访状态：空白建档优先 */
 export function createDefaultAppState(): AppState {
   return createBlankAppState('normal');
 }

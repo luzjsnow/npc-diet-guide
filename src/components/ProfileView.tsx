@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { CheckCircle2, Info, Sparkles, Trash2 } from 'lucide-react';
+import { CheckCircle2, Info, RotateCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   ACTIVITY_LABELS,
   ALLERGY_LABELS,
@@ -7,7 +7,11 @@ import {
   REGIMEN_LABELS,
   TEXTURE_META,
 } from '../data/constants.ts';
-import { DEMO_SCENARIOS, isProfileComplete } from '../data/presets.ts';
+import { DEMO_SCENARIOS, getTodayDateString, isProfileComplete } from '../data/presets.ts';
+import {
+  computeDaysSinceChemo,
+  deriveChemoDateFromDay,
+} from '../engine/dateArchive.ts';
 import { calculateTargets } from '../engine/nutritionEngine.ts';
 import type {
   ActivityLevel,
@@ -27,6 +31,7 @@ interface Props {
   onLoadDemo: (demoId: string) => void;
   onClearDemo: () => void;
   onResetAllData: () => void;
+  onStartNewCycle: () => void;
   onCompleteOnboarding: (profile: PatientProfile) => void;
 }
 
@@ -58,12 +63,15 @@ export function ProfileView({
   onLoadDemo,
   onClearDemo,
   onResetAllData,
+  onStartNewCycle,
   onCompleteOnboarding,
 }: Props) {
   const [showValidation, setShowValidation] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmNewCycle, setConfirmNewCycle] = useState(false);
   const demoSectionRef = useRef<HTMLElement | null>(null);
   const formTopRef = useRef<HTMLElement | null>(null);
+  const todayIso = getTodayDateString();
 
   const hasValidBody =
     profile.heightCm >= 120 &&
@@ -321,8 +329,46 @@ export function ProfileView({
             </select>
           </div>
           <div className="field">
+            <label htmlFor="p-cycle">当前化疗周期序号</label>
+            <input
+              id="p-cycle"
+              type="number"
+              min={1}
+              max={30}
+              className="input num"
+              value={profile.chemoCycleNumber || 1}
+              onChange={(e) =>
+                patch({ chemoCycleNumber: Math.max(1, parseNumInput(e.target.value) || 1) })
+              }
+            />
+          </div>
+        </div>
+
+        <div className="form-grid form-grid-2" style={{ marginTop: 14 }}>
+          <div className="field">
+            <label htmlFor="p-chemo-date">
+              最近一次化疗开始日期<span className="req-mark">*</span>
+            </label>
+            <input
+              id="p-chemo-date"
+              type="date"
+              max={todayIso}
+              className="input num"
+              value={profile.lastChemoDate || deriveChemoDateFromDay(profile.daysSinceChemo, todayIso)}
+              onChange={(e) => {
+                const dateVal = e.target.value;
+                if (!dateVal) return;
+                patch({
+                  lastChemoDate: dateVal,
+                  daysSinceChemo: computeDaysSinceChemo(dateVal, todayIso),
+                });
+              }}
+            />
+            <small>选定日期后，今后每天打开会自动 +1 天并归档昨日记录。</small>
+          </div>
+          <div className="field">
             <label htmlFor="p-days">
-              距最近一次化疗第几天<span className="req-mark">*</span>
+              距最近一次化疗第几天（自动换算，可微调）<span className="req-mark">*</span>
             </label>
             <input
               id="p-days"
@@ -332,15 +378,62 @@ export function ProfileView({
               className={`input num ${daysInvalid ? 'input-error' : ''}`}
               placeholder="如：10"
               value={profile.daysSinceChemo > 0 ? profile.daysSinceChemo : ''}
-              onChange={(e) => patch({ daysSinceChemo: parseNumInput(e.target.value) })}
+              onChange={(e) => {
+                const day = parseNumInput(e.target.value);
+                patch({
+                  daysSinceChemo: day,
+                  lastChemoDate: day >= 1 ? deriveChemoDateFromDay(day, todayIso) : profile.lastChemoDate,
+                });
+              }}
             />
             {daysInvalid ? (
               <span className="field-error">请输入 1–90 之间的天数</span>
             ) : (
-              <small>第 1–3 天偏重恶心应对；第 7–14 天自动启用骨髓抑制严格食安过滤。</small>
+              <small>第 1–3 天偏重恶心应对；第 7–14 天自动切入骨髓抑制食安期。</small>
             )}
           </div>
         </div>
+
+        {hasCompletedOnboarding && !activeDemoId && (
+          <div className="card-subtle" style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <span style={{ fontSize: '0.83rem', color: 'var(--ink-muted)' }}>
+              开始下一次化疗时可点右侧按钮，周期号自动 +1 并从第 1 天重新计算，所有历史日期记录完整保留。
+            </span>
+            {confirmNewCycle ? (
+              <span className="confirm-bar">
+                <span>确认从今天开始第 {(profile.chemoCycleNumber || 1) + 1} 周期？</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  style={{ minHeight: 32, padding: '0 10px' }}
+                  onClick={() => {
+                    setConfirmNewCycle(false);
+                    onStartNewCycle();
+                  }}
+                >
+                  确认
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ minHeight: 32, padding: '0 10px' }}
+                  onClick={() => setConfirmNewCycle(false)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => setConfirmNewCycle(true)}
+              >
+                <RotateCw size={14} />
+                新一周期化疗从今天开始
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="form-grid form-grid-2" style={{ marginTop: 14 }}>
           <div className="field">

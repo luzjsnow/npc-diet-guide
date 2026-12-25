@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { RECIPES } from '../src/data/recipes.ts';
-import { createEmptySymptoms } from '../src/data/presets.ts';
+import { createBlankAppState, createEmptySymptoms } from '../src/data/presets.ts';
+import {
+  deriveChemoDateFromDay,
+  rolloverAppStateIfNeeded,
+  startNewChemoCycle,
+} from '../src/engine/dateArchive.ts';
 import { generateDailyPlan } from '../src/engine/nutritionEngine.ts';
 import type { DailySymptomLog, PatientProfile, WeightTrendRecord } from '../src/types.ts';
 
@@ -163,4 +168,50 @@ assert.ok(RECIPES.length >= 36, '食谱库应至少包含 36 道真实中餐食�
   console.log(`PASS 补充测试：蛋/奶/海鲜/豆四重过敏 + 匀浆 + 骨髓抑制期（匹配 ${plan.meals.length} 餐）`);
 }
 
-console.log('\n全部 7 组临床边界验收剧本均通过！');
+// 补充测试：自动跨天归档（第 6 天 -> 第 7 天自动进入骨髓抑制期）
+{
+  const s0 = createBlankAppState('normal');
+  const day6State = {
+    ...s0,
+    hasCompletedOnboarding: true,
+    activeDemoId: null,
+    lastActiveDate: '2026-12-20',
+    profile: {
+      ...s0.profile,
+      heightCm: 170,
+      currentWeightKg: 60,
+      baselineWeightKg: 61,
+      chemoCycleNumber: 1,
+      daysSinceChemo: 6,
+      lastChemoDate: deriveChemoDateFromDay(6, '2026-12-20'),
+    },
+    todayLog: {
+      ...baseLog({ date: '2026-12-20', note: '昨天咽喉微干', intakePercent: 75 }),
+      symptoms: { ...createEmptySymptoms(), xerostomia: 2 as const },
+    },
+  };
+  const rolled = rolloverAppStateIfNeeded(day6State, '2026-12-21');
+  assert.equal(rolled.didRollover, true);
+  assert.equal(rolled.nextState.profile.daysSinceChemo, 7);
+  assert.equal(rolled.nextState.todayLog.date, '2026-12-21');
+  assert.equal(rolled.nextState.todayLog.note, '');
+  assert.equal(rolled.nextState.dailyLogs['2026-12-20']?.note, '昨天咽喉微干');
+  assert.equal(rolled.nextState.dailyLogs['2026-12-20']?.symptoms.xerostomia, 2);
+  console.log('PASS 剧本 G：跨天自动推进第 6 天 → 第 7 天，昨日记录完整归档');
+
+  // 剧本 H：同一天重复打开不触发归档覆盖
+  const sameDay = rolloverAppStateIfNeeded(rolled.nextState, '2026-12-21');
+  assert.equal(sameDay.didRollover, false);
+  assert.equal(sameDay.nextState.profile.daysSinceChemo, 7);
+  console.log('PASS 剧本 H：同一天重复进入不重复归档');
+
+  // 剧本 I：开启新一周期化疗，周期号 +1、天数归 1、历史完整保留
+  const newCycle = startNewChemoCycle(rolled.nextState, '2026-12-22');
+  assert.equal(newCycle.profile.chemoCycleNumber, 2);
+  assert.equal(newCycle.profile.daysSinceChemo, 1);
+  assert.equal(newCycle.profile.lastChemoDate, '2026-12-22');
+  assert.equal(newCycle.dailyLogs['2026-12-20']?.note, '昨天咽喉微干');
+  console.log('PASS 剧本 I：开启第 2 周期化疗，重置第 1 天且历史归档完整保留');
+}
+
+console.log('\n全部 10 组临床与归档验收剧本均通过！');

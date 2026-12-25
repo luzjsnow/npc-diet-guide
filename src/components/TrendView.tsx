@@ -1,6 +1,11 @@
-import { useMemo } from 'react';
-import { Copy, Printer } from 'lucide-react';
-import { DOCTOR_VISIT_QUESTIONS } from '../data/constants.ts';
+import { useMemo, useRef, useState } from 'react';
+import { Copy, Download, Printer, Upload, X } from 'lucide-react';
+import {
+  DOCTOR_VISIT_QUESTIONS,
+  MEAL_SLOT_META,
+  MEAL_SLOT_ORDER,
+  SYMPTOM_META,
+} from '../data/constants.ts';
 import {
   calculateLoggedTotals,
   generateVisitSummaryText,
@@ -11,30 +16,43 @@ import type {
   MealCheckStatus,
   MealSlot,
   PatientProfile,
+  SymptomKey,
   WeightTrendRecord,
 } from '../types.ts';
 
 interface Props {
   profile: PatientProfile;
   todayLog: DailySymptomLog;
+  dailyLogs: Record<string, DailySymptomLog>;
+  allMealChecks: Record<string, Partial<Record<MealSlot, MealCheckStatus>>>;
+  dailyMealNames: Record<string, Partial<Record<MealSlot, string>>>;
   history: WeightTrendRecord[];
   plan: DailyPlan;
   todayChecks: Partial<Record<MealSlot, MealCheckStatus>> | undefined;
   checkedQuestions: Record<string, boolean>;
   onToggleQuestion: (id: string) => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawText: string) => void;
   onNotify: (msg: string) => void;
 }
 
 export function TrendView({
   profile,
   todayLog,
+  dailyLogs,
+  allMealChecks,
+  dailyMealNames,
   history,
   plan,
   todayChecks,
   checkedQuestions,
   onToggleQuestion,
+  onExportBackup,
+  onImportBackup,
   onNotify,
 }: Props) {
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loggedToday = calculateLoggedTotals(plan, todayChecks);
 
   const series = useMemo(() => {
@@ -277,8 +295,15 @@ export function TrendView({
               </thead>
               <tbody>
                 {series.map((r) => (
-                  <tr key={r.date}>
-                    <td className="num">{r.date}</td>
+                  <tr
+                    key={r.date}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => setSelectedDate(r.date)}
+                    title="点击查看当日归档详情"
+                  >
+                    <td className="num" style={{ color: 'var(--primary)', fontWeight: 600 }}>
+                      {r.date}
+                    </td>
                     <td className="num">{r.weightKg.toFixed(1)} kg</td>
                     <td className="num" style={{ color: r.intakePercent < 60 ? 'var(--urgent)' : 'var(--ink)', fontWeight: 600 }}>
                       {r.intakePercent}%
@@ -302,6 +327,130 @@ export function TrendView({
           </div>
         )}
       </section>
+
+      {/* 本地归档备份与恢复 */}
+      <section className="card no-print">
+        <h3 className="card-title">本地记录备份与迁移（换手机 / 防清缓存丢失）</h3>
+        <p className="page-desc" style={{ marginBottom: 12 }}>
+          所有每日归档仅保存在当前设备。定期导出 JSON 备份文件，可在重装 App 或更换手机时完整恢复全部记录。点击上方明细表中任意日期可回看当日完整症状与餐次。
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          <button type="button" className="btn btn-sm btn-soft" onClick={onExportBackup}>
+            <Download size={14} />
+            导出本地备份（JSON）
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={14} />
+            导入备份文件恢复
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              const text = await file.text();
+              onImportBackup(text);
+            }}
+          />
+        </div>
+      </section>
+
+      {/* 当日归档详情弹窗 */}
+      {selectedDate && (() => {
+        const rec = series.find((r) => r.date === selectedDate) || history.find((r) => r.date === selectedDate);
+        const dayLog = selectedDate === todayLog.date ? todayLog : dailyLogs[selectedDate];
+        const dayChecks = allMealChecks[selectedDate] || {};
+        const dayDishes = dailyMealNames[selectedDate] || {};
+        const activeSyms = dayLog
+          ? (Object.entries(dayLog.symptoms) as [SymptomKey, number][])
+              .filter(([, v]) => v > 0)
+              .map(([k, v]) => `${SYMPTOM_META[k].label}：${v}级`)
+          : [];
+        return (
+          <div
+            className="modal-backdrop no-print"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selectedDate} 归档详情`}
+            onClick={() => setSelectedDate(null)}
+          >
+            <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0, fontSize: '1.08rem' }}>{selectedDate} 归档详情</h3>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '0 8px' }}
+                  onClick={() => setSelectedDate(null)}
+                  aria-label="关闭"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              {rec && (
+                <div className="kpi-row" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  <div className="kpi-box">
+                    <span>体重</span>
+                    <strong>{rec.weightKg.toFixed(1)} kg</strong>
+                  </div>
+                  <div className="kpi-box">
+                    <span>进食比例</span>
+                    <strong>{rec.intakePercent}%</strong>
+                  </div>
+                  <div className="kpi-box">
+                    <span>蛋白打卡</span>
+                    <strong>{rec.proteinLoggedG} g</strong>
+                  </div>
+                </div>
+              )}
+              <div className="card-subtle" style={{ fontSize: '0.85rem' }}>
+                <strong>体温 / 饮水：</strong>
+                {dayLog
+                  ? `${dayLog.temperatureC !== null ? `${dayLog.temperatureC.toFixed(1)}℃` : '未测体温'} · 饮水 ${dayLog.waterMl || 0} mL`
+                  : '无完整日志快照（仅保存了当日简表数值）'}
+                <div style={{ marginTop: 6 }}>
+                  <strong>症状记录：</strong>
+                  {dayLog
+                    ? activeSyms.length
+                      ? activeSyms.join('；')
+                      : '无明显不适'
+                    : rec?.topSymptom || '—'}
+                </div>
+                {dayLog?.note && (
+                  <div style={{ marginTop: 6 }}>
+                    <strong>当日备注：</strong>
+                    {dayLog.note}
+                  </div>
+                )}
+              </div>
+              <div className="card-subtle" style={{ fontSize: '0.85rem' }}>
+                <strong style={{ display: 'block', marginBottom: 6 }}>当日餐次打卡：</strong>
+                {MEAL_SLOT_ORDER.some((s) => dayChecks[s] && dayChecks[s] !== 'none') ? (
+                  <ul className="plain-list">
+                    {MEAL_SLOT_ORDER.filter((s) => dayChecks[s] && dayChecks[s] !== 'none').map((s) => (
+                      <li key={s}>
+                        {MEAL_SLOT_META[s].label}：
+                        {dayDishes[s] ? `${dayDishes[s]} ` : ''}
+                        （{dayChecks[s] === 'full' ? '全吃' : '吃一半'}）
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span style={{ color: 'var(--ink-soft)' }}>当日暂无餐次打卡记录</span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 复诊沟通摘要打印页 */}
       <section className="card">

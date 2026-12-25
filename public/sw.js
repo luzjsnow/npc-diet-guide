@@ -1,6 +1,6 @@
 /* 鼻咽食康离线 Service Worker（独立作用域 ./，专属前缀 npc-diet-pwa-） */
 const CACHE_PREFIX = 'npc-diet-pwa-';
-const APP_CACHE_NAME = `${CACHE_PREFIX}v1.1.0`;
+const APP_CACHE_NAME = `${CACHE_PREFIX}v1.2.0`;
 const PRECACHE_URLS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

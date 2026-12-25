@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Copy, X } from 'lucide-react';
 import { DemoBanner, NeedProfileCard } from './components/DemoBanner.tsx';
 import { Navigation } from './components/Navigation.tsx';
@@ -16,7 +16,13 @@ import {
 } from './data/presets.ts';
 import { RECIPES } from './data/recipes.ts';
 import {
+  deriveChemoDateFromDay,
+  rolloverAppStateIfNeeded,
+  startNewChemoCycle,
+} from './engine/dateArchive.ts';
+import {
   calculateLoggedTotals,
+  detectRedFlags,
   generateDailyPlan,
   getTopSymptomInfo,
 } from './engine/nutritionEngine.ts';
@@ -29,7 +35,12 @@ import type {
   PatientProfile,
   RedFlagAlert,
 } from './types.ts';
-import { loadAppState, saveAppState } from './utils/storage.ts';
+import {
+  exportBackupJson,
+  loadAppState,
+  parseBackupJson,
+  saveAppState,
+} from './utils/storage.ts';
 
 function resolveInitialTab(s: AppState): NavTab {
   if (s.activeDemoId) return 'plan';
@@ -37,17 +48,28 @@ function resolveInitialTab(s: AppState): NavTab {
   return 'profile';
 }
 
+function loadInitialState(): { state: AppState; rolloverNotice: string | null } {
+  const saved = loadAppState();
+  if (!saved) {
+    return { state: createDefaultAppState(), rolloverNotice: null };
+  }
+  const res = rolloverAppStateIfNeeded(saved, getTodayDateString());
+  return {
+    state: res.nextState,
+    rolloverNotice: res.didRollover
+      ? `已自动切换至今日（第 ${res.newDayNumber} 天），${res.prevDate} 记录已归档`
+      : null,
+  };
+}
+
 export function App() {
-  const [state, setState] = useState<AppState>(() => {
-    const saved = loadAppState();
-    return saved || createDefaultAppState();
-  });
-  const [activeTab, setActiveTab] = useState<NavTab>(() => {
-    const saved = loadAppState();
-    return resolveInitialTab(saved || createDefaultAppState());
-  });
+  const initialBundle = useMemo(() => loadInitialState(), []);
+  const [state, setState] = useState<AppState>(initialBundle.state);
+  const [activeTab, setActiveTab] = useState<NavTab>(() => resolveInitialTab(initialBundle.state));
   const [checklistAlert, setChecklistAlert] = useState<RedFlagAlert | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(initialBundle.rolloverNotice);
+
+  const notify = useCallback((msg: string) => setToastMsg(msg), []);
 
   useEffect(() => {
     saveAppState(state);
@@ -59,14 +81,36 @@ export function App() {
 
   useEffect(() => {
     if (!toastMsg) return;
-    const timer = window.setTimeout(() => setToastMsg(null), 2600);
+    const timer = window.setTimeout(() => setToastMsg(null), 3000);
     return () => window.clearTimeout(timer);
   }, [toastMsg]);
 
-  const notify = (msg: string) => setToastMsg(msg);
+  // 页面从后台切回前台或跨过午夜时自动归档昨日并推进化疗天数
+  useEffect(() => {
+    const checkRollover = () => {
+      const today = getTodayDateString();
+      setState((prev) => {
+        const res = rolloverAppStateIfNeeded(prev, today);
+        if (res.didRollover) {
+          notify(`已自动切换至今日（第 ${res.newDayNumber} 天），${res.prevDate} 记录已归档`);
+        }
+        return res.nextState;
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkRollover();
+    };
+    window.addEventListener('focus', checkRollover);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', checkRollover);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [notify]);
 
   const profileReady = isProfileComplete(state.profile);
-  const canShowPersonalized = Boolean(state.activeDemoId) || (state.hasCompletedOnboarding && profileReady);
+  const canShowPersonalized =
+    Boolean(state.activeDemoId) || (state.hasCompletedOnboarding && profileReady);
 
   const plan = useMemo(
     () =>
@@ -101,6 +145,13 @@ export function App() {
 
   const handleCompleteOnboarding = (nextProfile: PatientProfile) => {
     const today = getTodayDateString();
+    const anchoredProfile: PatientProfile = {
+      ...nextProfile,
+      chemoCycleNumber: nextProfile.chemoCycleNumber || 1,
+      lastChemoDate:
+        nextProfile.lastChemoDate || deriveChemoDateFromDay(nextProfile.daysSinceChemo, today),
+      updatedAt: today,
+    };
     setState((prev) => {
       const top = getTopSymptomInfo(prev.todayLog);
       const wasDemo = Boolean(prev.activeDemoId);
@@ -108,13 +159,13 @@ export function App() {
       const hasToday = existingHistory.some((r) => r.date === today);
       const nextHistory = hasToday
         ? existingHistory.map((item) =>
-            item.date === today ? { ...item, weightKg: nextProfile.currentWeightKg } : item
+            item.date === today ? { ...item, weightKg: anchoredProfile.currentWeightKg } : item
           )
         : [
             ...existingHistory,
             {
               date: today,
-              weightKg: nextProfile.currentWeightKg,
+              weightKg: anchoredProfile.currentWeightKg,
               intakePercent: prev.todayLog.intakePercent,
               proteinLoggedG: 0,
               kcalLogged: 0,
@@ -124,16 +175,21 @@ export function App() {
             },
           ];
 
+      const nextTodayLog: DailySymptomLog = {
+        ...prev.todayLog,
+        date: today,
+        todayWeightKg: anchoredProfile.currentWeightKg,
+      };
+
       return {
         ...prev,
         hasCompletedOnboarding: true,
         activeDemoId: null,
-        profile: nextProfile,
-        todayLog: {
-          ...prev.todayLog,
-          date: today,
-          todayWeightKg: nextProfile.currentWeightKg,
-        },
+        lastActiveDate: today,
+        profile: anchoredProfile,
+        todayLog: nextTodayLog,
+        dailyLogs: wasDemo ? { [today]: nextTodayLog } : { ...prev.dailyLogs, [today]: nextTodayLog },
+        dailyMealNames: wasDemo ? {} : prev.dailyMealNames,
         history: nextHistory,
         mealChecks: wasDemo ? {} : prev.mealChecks,
         slotOverrides: {},
@@ -141,12 +197,26 @@ export function App() {
     });
     setActiveTab('plan');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    notify('建档完成，已为您生成今日饮食规划');
+    notify('建档完成，已绑定化疗日期并生成今日饮食规划');
+  };
+
+  const handleStartNewCycle = () => {
+    const today = getTodayDateString();
+    setState((prev) => startNewChemoCycle(prev, today));
+    notify('已开启新一周期化疗（第 1 天），历史归档完整保留');
   };
 
   const updateLog = (nextLog: DailySymptomLog) => {
     setState((prev) => {
       const top = getTopSymptomInfo(nextLog);
+      const redFlagNow =
+        detectRedFlags(
+          nextLog.todayWeightKg && nextLog.todayWeightKg > 0
+            ? { ...prev.profile, currentWeightKg: nextLog.todayWeightKg }
+            : prev.profile,
+          nextLog,
+          prev.history
+        ).length > 0;
       const existsIdx = prev.history.findIndex((item) => item.date === nextLog.date);
       const nextWeight = nextLog.todayWeightKg ?? prev.profile.currentWeightKg;
       const nextHistory =
@@ -159,6 +229,7 @@ export function App() {
                     intakePercent: nextLog.intakePercent,
                     topSymptom: top.label,
                     topSeverity: top.severity,
+                    hadRedFlag: redFlagNow,
                   }
                 : item
             )
@@ -173,7 +244,7 @@ export function App() {
                   kcalLogged: 0,
                   topSymptom: top.label,
                   topSeverity: top.severity,
-                  hadRedFlag: false,
+                  hadRedFlag: redFlagNow,
                 },
               ]
             : prev.history;
@@ -181,6 +252,10 @@ export function App() {
       return {
         ...prev,
         todayLog: nextLog,
+        dailyLogs: {
+          ...prev.dailyLogs,
+          [nextLog.date]: { ...nextLog, symptoms: { ...nextLog.symptoms } },
+        },
         profile:
           nextLog.todayWeightKg !== null && nextLog.todayWeightKg > 0
             ? { ...prev.profile, currentWeightKg: nextLog.todayWeightKg }
@@ -197,11 +272,19 @@ export function App() {
       ...prev,
       hasCompletedOnboarding: false,
       activeDemoId: demo.id,
+      lastActiveDate: demo.todayLog.date,
       profile: { ...demo.profile },
       todayLog: {
         ...demo.todayLog,
         symptoms: { ...demo.todayLog.symptoms },
       },
+      dailyLogs: {
+        [demo.todayLog.date]: {
+          ...demo.todayLog,
+          symptoms: { ...demo.todayLog.symptoms },
+        },
+      },
+      dailyMealNames: {},
       history: demo.history.map((h) => ({ ...h })),
       slotOverrides: {},
       mealChecks: {
@@ -232,11 +315,16 @@ export function App() {
   };
 
   const handleSetMealCheck = (slot: MealSlot, status: MealCheckStatus) => {
+    const plannedDishName = plan.meals.find((m) => m.slot === slot)?.recipe.name || '';
     setState((prev) => {
       const dateKey = prev.todayLog.date;
       const nextDayChecks = {
         ...(prev.mealChecks[dateKey] || {}),
         [slot]: status,
+      };
+      const nextDayDishes = {
+        ...(prev.dailyMealNames[dateKey] || {}),
+        [slot]: plannedDishName,
       };
       const nextTotals = calculateLoggedTotals(plan, nextDayChecks);
       const existsIdx = prev.history.findIndex((item) => item.date === dateKey);
@@ -257,6 +345,10 @@ export function App() {
         mealChecks: {
           ...prev.mealChecks,
           [dateKey]: nextDayChecks,
+        },
+        dailyMealNames: {
+          ...prev.dailyMealNames,
+          [dateKey]: nextDayDishes,
         },
         history: nextHistory,
       };
@@ -308,8 +400,25 @@ export function App() {
     }));
   };
 
+  const handleExportBackup = () => {
+    exportBackupJson(state);
+    notify('已导出本地 JSON 备份文件');
+  };
+
+  const handleImportBackup = (rawText: string) => {
+    const parsed = parseBackupJson(rawText);
+    if (!parsed) {
+      notify('备份文件格式无效，未改动当前数据');
+      return;
+    }
+    const rolled = rolloverAppStateIfNeeded(parsed, getTodayDateString());
+    setState(rolled.nextState);
+    setActiveTab(resolveInitialTab(rolled.nextState));
+    notify('已恢复本地备份并自动同步至今日日期');
+  };
+
   const handleCopyAlertNote = async (alert: RedFlagAlert) => {
-    const text = `【鼻咽食康 · 就医沟通记录】\n警示项：${alert.title}\n患者：${state.profile.name || '未填'}（距化疗第 ${state.profile.daysSinceChemo} 天）\n告知医生要点：${alert.tellDoctor}`;
+    const text = `【鼻咽食康 · 就医沟通记录】\n警示项：${alert.title}\n患者：${state.profile.name || '未填'}（第 ${state.profile.chemoCycleNumber || 1} 周期 · 第 ${state.profile.daysSinceChemo} 天）\n告知医生要点：${alert.tellDoctor}`;
     try {
       await navigator.clipboard.writeText(text);
       notify('就医沟通要点已复制');
@@ -358,6 +467,7 @@ export function App() {
             onLoadDemo={handleLoadDemo}
             onClearDemo={handleClearDemo}
             onResetAllData={handleResetAllData}
+            onStartNewCycle={handleStartNewCycle}
             onCompleteOnboarding={handleCompleteOnboarding}
           />
         )}
@@ -421,11 +531,16 @@ export function App() {
             <TrendView
               profile={state.profile}
               todayLog={state.todayLog}
+              dailyLogs={state.dailyLogs}
+              allMealChecks={state.mealChecks}
+              dailyMealNames={state.dailyMealNames}
               history={state.history}
               plan={plan}
               todayChecks={todayChecks}
               checkedQuestions={state.checkedQuestions}
               onToggleQuestion={handleToggleQuestion}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
               onNotify={notify}
             />
           ) : (
