@@ -16,6 +16,8 @@ interface Props {
   fontScale: FontScaleMode;
   onToggleFontScale: () => void;
   urgentCount: number;
+  profileReady: boolean;
+  isDemo: boolean;
 }
 
 const NAV_ITEMS: { id: NavTab; label: string; short: string; Icon: typeof Soup }[] = [
@@ -33,6 +35,8 @@ export function Navigation({
   fontScale,
   onToggleFontScale,
   urgentCount,
+  profileReady,
+  isDemo,
 }: Props) {
   return (
     <>
@@ -71,9 +75,25 @@ export function Navigation({
             </div>
           </div>
 
-          <div className={`rail-phase-pill ${phase.foodSafetyPriority === 'strict' ? 'strict' : ''}`}>
-            <strong>{phase.label}</strong>
-            <span>{phase.dayRangeLabel.split(' · ')[0]}</span>
+          <div
+            className={`rail-phase-pill ${
+              profileReady && phase.foodSafetyPriority === 'strict' ? 'strict' : ''
+            }`}
+          >
+            {profileReady ? (
+              <>
+                <strong>
+                  {phase.label}
+                  {isDemo ? '（示例）' : ''}
+                </strong>
+                <span>{phase.dayRangeLabel.split(' · ')[0]}</span>
+              </>
+            ) : (
+              <>
+                <strong>待完成建档</strong>
+                <span>填好身高体重后计算</span>
+              </>
+            )}
           </div>
 
           <nav className="rail-nav">

@@ -1,18 +1,23 @@
 import type {
   AppState,
   DailySymptomLog,
+  FontScaleMode,
   PatientProfile,
   SymptomKey,
   WeightTrendRecord,
 } from '../types.ts';
 
-function formatDateOffset(offsetDays: number): string {
+export function formatDateOffset(offsetDays: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function getTodayDateString(): string {
+  return formatDateOffset(0);
 }
 
 export function createEmptySymptoms(): Record<SymptomKey, 0 | 1 | 2 | 3> {
@@ -26,6 +31,83 @@ export function createEmptySymptoms(): Record<SymptomKey, 0 | 1 | 2 | 3> {
     chewing_fatigue: 0,
     diarrhea: 0,
     constipation: 0,
+  };
+}
+
+/** 校验建档必填项是否齐全合法 */
+export function isProfileComplete(profile: PatientProfile): boolean {
+  return (
+    profile.heightCm >= 120 &&
+    profile.heightCm <= 220 &&
+    profile.currentWeightKg >= 25 &&
+    profile.currentWeightKg <= 180 &&
+    profile.daysSinceChemo >= 1 &&
+    profile.daysSinceChemo <= 90
+  );
+}
+
+export function createBlankProfile(): PatientProfile {
+  return {
+    name: '',
+    age: 0,
+    sex: 'male',
+    heightCm: 0,
+    currentWeightKg: 0,
+    baselineWeightKg: 0,
+    activityLevel: 'light',
+    regimenType: 'concurrent_ccrt',
+    daysSinceChemo: 1,
+    concurrentRadiotherapy: false,
+    radiotherapyWeek: 0,
+    textureLevel: 'soft',
+    comorbidities: [],
+    allergies: [],
+    dislikesText: '',
+    usingOnsOrTube: 'none',
+    clinicianConfirmedTargets: false,
+    updatedAt: getTodayDateString(),
+  };
+}
+
+export function createBlankLog(): DailySymptomLog {
+  return {
+    date: getTodayDateString(),
+    symptoms: createEmptySymptoms(),
+    temperatureC: null,
+    chokingOnLiquids: false,
+    persistentVomiting24h: false,
+    cannotSwallowWater: false,
+    severeDiarrhea4Plus: false,
+    bloodInStool: false,
+    intakePercent: 80,
+    todayWeightKg: null,
+    waterMl: 0,
+    note: '',
+  };
+}
+
+export function createBlankAppState(fontScale: FontScaleMode = 'normal'): AppState {
+  return {
+    version: 1,
+    hasCompletedOnboarding: false,
+    activeDemoId: null,
+    profile: createBlankProfile(),
+    todayLog: createBlankLog(),
+    history: [],
+    mealChecks: {},
+    slotOverrides: {},
+    groceryChecked: {},
+    checkedQuestions: {
+      q_ons: true,
+      q_meds: true,
+    },
+    fontScale,
+    planSeed: 0,
+    aiConfig: {
+      enabled: false,
+      endpoint: '',
+      model: '',
+    },
   };
 }
 
@@ -255,35 +337,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   },
 ];
 
+/** 默认首访状态改为干净空白建档，不再直接塞入示例患者数据 */
 export function createDefaultAppState(): AppState {
-  const demo = DEMO_SCENARIOS[0];
-  return {
-    version: 1,
-    activeDemoId: demo.id,
-    profile: { ...demo.profile },
-    todayLog: {
-      ...demo.todayLog,
-      symptoms: { ...demo.todayLog.symptoms },
-    },
-    history: demo.history.map((item) => ({ ...item })),
-    mealChecks: {
-      [demo.todayLog.date]: {
-        breakfast: 'full',
-        morning_snack: 'half',
-      },
-    },
-    slotOverrides: {},
-    groceryChecked: {},
-    checkedQuestions: {
-      q_ons: true,
-      q_meds: true,
-    },
-    fontScale: 'normal',
-    planSeed: 0,
-    aiConfig: {
-      enabled: false,
-      endpoint: '',
-      model: '',
-    },
-  };
+  return createBlankAppState('normal');
 }

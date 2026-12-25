@@ -243,6 +243,8 @@ export type FontScaleMode = 'normal' | 'large';
 
 export interface AppState {
   version: 1;
+  /** 是否已完成真实个人建档（首次访问默认为 false，优先引导建档） */
+  hasCompletedOnboarding: boolean;
   activeDemoId: string | null;
   profile: PatientProfile;
   todayLog: DailySymptomLog;

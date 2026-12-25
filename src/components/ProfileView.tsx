@@ -1,4 +1,5 @@
-import { CheckCircle2, Info, RotateCcw, Sparkles } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { CheckCircle2, Info, Sparkles, Trash2 } from 'lucide-react';
 import {
   ACTIVITY_LABELS,
   ALLERGY_LABELS,
@@ -6,7 +7,7 @@ import {
   REGIMEN_LABELS,
   TEXTURE_META,
 } from '../data/constants.ts';
-import { DEMO_SCENARIOS } from '../data/presets.ts';
+import { DEMO_SCENARIOS, isProfileComplete } from '../data/presets.ts';
 import { calculateTargets } from '../engine/nutritionEngine.ts';
 import type {
   ActivityLevel,
@@ -21,9 +22,12 @@ import { TextureIcon } from './TextureIcon.tsx';
 interface Props {
   profile: PatientProfile;
   activeDemoId: string | null;
+  hasCompletedOnboarding: boolean;
   onUpdateProfile: (next: PatientProfile) => void;
   onLoadDemo: (demoId: string) => void;
-  onSaveAndGoPlan: () => void;
+  onClearDemo: () => void;
+  onResetAllData: () => void;
+  onCompleteOnboarding: (profile: PatientProfile) => void;
 }
 
 const ALLERGY_ORDER: AllergyKey[] = [
@@ -49,11 +53,28 @@ const TEXTURE_ORDER: TextureLevel[] = ['normal', 'soft', 'semi_liquid', 'pureed'
 export function ProfileView({
   profile,
   activeDemoId,
+  hasCompletedOnboarding,
   onUpdateProfile,
   onLoadDemo,
-  onSaveAndGoPlan,
+  onClearDemo,
+  onResetAllData,
+  onCompleteOnboarding,
 }: Props) {
-  const targets = calculateTargets(profile);
+  const [showValidation, setShowValidation] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const demoSectionRef = useRef<HTMLElement | null>(null);
+  const formTopRef = useRef<HTMLElement | null>(null);
+
+  const hasValidBody =
+    profile.heightCm >= 120 &&
+    profile.heightCm <= 220 &&
+    profile.currentWeightKg >= 25 &&
+    profile.currentWeightKg <= 180;
+  const targets = hasValidBody ? calculateTargets(profile) : null;
+  const validDays = profile.daysSinceChemo >= 1 && profile.daysSinceChemo <= 90;
+  const heightInvalid = showValidation && !(profile.heightCm >= 120 && profile.heightCm <= 220);
+  const weightInvalid = showValidation && !(profile.currentWeightKg >= 25 && profile.currentWeightKg <= 180);
+  const daysInvalid = showValidation && !validDays;
 
   const patch = (partial: Partial<PatientProfile>) => {
     onUpdateProfile({
@@ -81,45 +102,70 @@ export function ProfileView({
     });
   };
 
+  const handleSubmitProfile = () => {
+    if (!isProfileComplete(profile)) {
+      setShowValidation(true);
+      formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    setShowValidation(false);
+    const normalized: PatientProfile = {
+      ...profile,
+      baselineWeightKg:
+        profile.baselineWeightKg >= 25 && profile.baselineWeightKg <= 180
+          ? profile.baselineWeightKg
+          : profile.currentWeightKg,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    onCompleteOnboarding(normalized);
+  };
+
+  const parseNumInput = (raw: string): number => {
+    if (raw.trim() === '') return 0;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  };
+
   return (
     <div className="view-stack">
       <div className="page-header">
         <div>
-          <h2 className="page-title">建档与基础评估</h2>
+          <h2 className="page-title">
+            {hasCompletedOnboarding ? '我的建档与评估' : '建档与基础评估'}
+          </h2>
           <p className="page-desc">
-            修改后即时更新热量、蛋白区间及食谱过滤规则，所有资料仅保存在本机浏览器。
+            填写身高、当前体重与化疗天数即可生成个体化饮食方案，所有资料仅保存在本机浏览器。
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={onSaveAndGoPlan}>
+        <button type="button" className="btn btn-primary" onClick={handleSubmitProfile}>
           <CheckCircle2 size={16} />
-          查看今日饮食规划
+          {hasCompletedOnboarding ? '保存并查看今日饮食' : '完成建档，生成今日方案'}
         </button>
       </div>
 
-      {/* 快速切换典型示例患者 */}
-      <section className="card">
-        <h3 className="card-title">
-          <Sparkles size={17} color="#B8743B" />
-          典型场景示例（点击一键体验规则变化）
-        </h3>
-        <div className="choice-grid choice-grid-2">
-          {DEMO_SCENARIOS.map((demo) => (
-            <button
-              key={demo.id}
-              type="button"
-              className={`choice-card ${activeDemoId === demo.id ? 'selected' : ''}`}
-              onClick={() => onLoadDemo(demo.id)}
-            >
-              <strong style={{ fontSize: '0.9rem' }}>{demo.label}</strong>
-              <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>{demo.shortDesc}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+      {/* 首次访问引导卡 */}
+      {!hasCompletedOnboarding && !activeDemoId && (
+        <section className="welcome-card">
+          <div>
+            <h3>先花 1 分钟完成基础建档</h3>
+            <p>
+              填好带红星（*）的三项必填信息后，系统会依据 CSCO/CACA 与 ESPEN 指南为您估算热量与蛋白区间，并按症状和化疗周期自动排餐。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => demoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          >
+            <Sparkles size={14} />
+            不想先填？看示例案例
+          </button>
+        </section>
+      )}
 
-      {/* 基本信息与体重 */}
-      <section className="card">
-        <h3 className="card-title">基础体征与活动度</h3>
+      {/* 第一步：基本信息与体重 */}
+      <section className="card" ref={formTopRef}>
+        <h3 className="card-title">1. 基础体征与活动度</h3>
         <div className="form-grid form-grid-3">
           <div className="field">
             <label htmlFor="p-name">称呼（选填）</label>
@@ -144,44 +190,53 @@ export function ProfileView({
             </select>
           </div>
           <div className="field">
-            <label htmlFor="p-age">年龄（岁）</label>
+            <label htmlFor="p-age">年龄（岁，选填）</label>
             <input
               id="p-age"
               type="number"
               min={12}
               max={105}
               className="input num"
-              value={profile.age}
-              onChange={(e) => patch({ age: Number(e.target.value) || 50 })}
+              placeholder="如：52"
+              value={profile.age > 0 ? profile.age : ''}
+              onChange={(e) => patch({ age: parseNumInput(e.target.value) })}
             />
           </div>
           <div className="field">
-            <label htmlFor="p-height">身高（cm）</label>
+            <label htmlFor="p-height">
+              身高（cm）<span className="req-mark">*</span>
+            </label>
             <input
               id="p-height"
               type="number"
               min={120}
               max={220}
-              className="input num"
-              value={profile.heightCm}
-              onChange={(e) => patch({ heightCm: Number(e.target.value) || 168 })}
+              className={`input num ${heightInvalid ? 'input-error' : ''}`}
+              placeholder="如：168"
+              value={profile.heightCm > 0 ? profile.heightCm : ''}
+              onChange={(e) => patch({ heightCm: parseNumInput(e.target.value) })}
             />
+            {heightInvalid && <span className="field-error">请输入 120–220 cm 的有效身高</span>}
           </div>
           <div className="field">
-            <label htmlFor="p-weight">当前体重（kg）</label>
+            <label htmlFor="p-weight">
+              当前体重（kg）<span className="req-mark">*</span>
+            </label>
             <input
               id="p-weight"
               type="number"
               step="0.1"
               min={25}
               max={180}
-              className="input num"
-              value={profile.currentWeightKg}
-              onChange={(e) => patch({ currentWeightKg: Number(e.target.value) || 60 })}
+              className={`input num ${weightInvalid ? 'input-error' : ''}`}
+              placeholder="如：60.0"
+              value={profile.currentWeightKg > 0 ? profile.currentWeightKg : ''}
+              onChange={(e) => patch({ currentWeightKg: parseNumInput(e.target.value) })}
             />
+            {weightInvalid && <span className="field-error">请输入 25–180 kg 的有效体重</span>}
           </div>
           <div className="field">
-            <label htmlFor="p-base-w">化疗前基线体重（kg）</label>
+            <label htmlFor="p-base-w">化疗前基线体重（kg，选填）</label>
             <input
               id="p-base-w"
               type="number"
@@ -189,8 +244,9 @@ export function ProfileView({
               min={25}
               max={180}
               className="input num"
-              value={profile.baselineWeightKg}
-              onChange={(e) => patch({ baselineWeightKg: Number(e.target.value) || 60 })}
+              placeholder="留空则默认同当前体重"
+              value={profile.baselineWeightKg > 0 ? profile.baselineWeightKg : ''}
+              onChange={(e) => patch({ baselineWeightKg: parseNumInput(e.target.value) })}
             />
           </div>
         </div>
@@ -200,19 +256,26 @@ export function ProfileView({
             <div>
               <span style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>当前 BMI</span>
               <div className="num" style={{ fontSize: '1.15rem', fontWeight: 700 }}>
-                {targets.bmi ?? '—'} <small style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>{targets.bmiLabel}</small>
+                {targets ? (
+                  <>
+                    {targets.bmi ?? '—'}{' '}
+                    <small style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>{targets.bmiLabel}</small>
+                  </>
+                ) : (
+                  <small style={{ fontWeight: 500, color: 'var(--ink-soft)' }}>填完身高与体重后自动计算</small>
+                )}
               </div>
             </div>
             <div>
               <span style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>估算热量区间</span>
               <div className="num" style={{ fontSize: '1.15rem', fontWeight: 700 }}>
-                {targets.kcalMin}–{targets.kcalMax} kcal/日
+                {targets ? `${targets.kcalMin}–${targets.kcalMax} kcal/日` : '—'}
               </div>
             </div>
             <div>
               <span style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>估算蛋白区间</span>
               <div className="num" style={{ fontSize: '1.15rem', fontWeight: 700 }}>
-                {targets.proteinMinG}–{targets.proteinMaxG} g/日
+                {targets ? `${targets.proteinMinG}–${targets.proteinMaxG} g/日` : '—'}
               </div>
             </div>
           </div>
@@ -238,9 +301,9 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* 化疗周期与同步放疗 */}
+      {/* 第二步：化疗周期与同步放疗 */}
       <section className="card">
-        <h3 className="card-title">治疗阶段与营养方式</h3>
+        <h3 className="card-title">2. 治疗阶段与营养方式</h3>
         <div className="form-grid form-grid-2">
           <div className="field">
             <label htmlFor="p-regimen">化疗方案类型</label>
@@ -258,17 +321,24 @@ export function ProfileView({
             </select>
           </div>
           <div className="field">
-            <label htmlFor="p-days">距最近一次化疗第几天</label>
+            <label htmlFor="p-days">
+              距最近一次化疗第几天<span className="req-mark">*</span>
+            </label>
             <input
               id="p-days"
               type="number"
               min={1}
-              max={60}
-              className="input num"
-              value={profile.daysSinceChemo}
-              onChange={(e) => patch({ daysSinceChemo: Math.max(1, Number(e.target.value) || 1) })}
+              max={90}
+              className={`input num ${daysInvalid ? 'input-error' : ''}`}
+              placeholder="如：10"
+              value={profile.daysSinceChemo > 0 ? profile.daysSinceChemo : ''}
+              onChange={(e) => patch({ daysSinceChemo: parseNumInput(e.target.value) })}
             />
-            <small>第 1–3 天偏重恶心应对；第 7–14 天自动启用骨髓抑制严格食安过滤。</small>
+            {daysInvalid ? (
+              <span className="field-error">请输入 1–90 之间的天数</span>
+            ) : (
+              <small>第 1–3 天偏重恶心应对；第 7–14 天自动启用骨髓抑制严格食安过滤。</small>
+            )}
           </div>
         </div>
 
@@ -302,7 +372,7 @@ export function ProfileView({
                 max={10}
                 className="input num"
                 value={profile.radiotherapyWeek || 1}
-                onChange={(e) => patch({ radiotherapyWeek: Math.max(1, Number(e.target.value) || 1) })}
+                onChange={(e) => patch({ radiotherapyWeek: Math.max(1, parseNumInput(e.target.value) || 1) })}
               />
             </div>
           )}
@@ -334,9 +404,9 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* 当前吞咽与食物质地等级 */}
+      {/* 第三步：当前吞咽与食物质地等级 */}
       <section className="card">
-        <h3 className="card-title">平时可顺利咽下的食物质地</h3>
+        <h3 className="card-title">3. 平时可顺利咽下的食物质地</h3>
         <p className="page-desc" style={{ marginBottom: 12 }}>
           若某天口腔溃疡加重或吞咽痛升级，系统会在“今日症状”中自动临时再降一档保护黏膜。
         </p>
@@ -364,9 +434,9 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* 合并症与过敏源 */}
+      {/* 第四步：合并症与过敏源 */}
       <section className="card">
-        <h3 className="card-title">合并症与过敏 / 忌口</h3>
+        <h3 className="card-title">4. 合并症与过敏 / 忌口</h3>
         <div className="field">
           <label>常见合并症（勾选后自动调整保守安全规则）</label>
           <div className="chip-wrap">
@@ -381,7 +451,7 @@ export function ProfileView({
               </button>
             ))}
           </div>
-          {targets.comorbidityWarnings.length > 0 && (
+          {targets && targets.comorbidityWarnings.length > 0 && (
             <div className="card-subtle" style={{ marginTop: 10 }}>
               {targets.comorbidityWarnings.map((w, i) => (
                 <p key={i} style={{ margin: i === 0 ? 0 : '6px 0 0', fontSize: '0.82rem', color: 'var(--warn)', display: 'flex', gap: 6 }}>
@@ -430,19 +500,81 @@ export function ProfileView({
           />
         </div>
 
-        <div style={{ marginTop: 18, display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' }}>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onLoadDemo(DEMO_SCENARIOS[0].id)}
-          >
-            <RotateCcw size={14} />
-            恢复默认示例档案
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onSaveAndGoPlan}>
+        <div style={{ marginTop: 20, display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            {activeDemoId ? (
+              <button type="button" className="btn btn-sm btn-accent" onClick={onClearDemo}>
+                <Trash2 size={14} />
+                一键清除示例案例
+              </button>
+            ) : confirmReset ? (
+              <span className="confirm-bar">
+                <span>确认清空全部本地档案与记录？</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-urgent"
+                  style={{ minHeight: 32, padding: '0 10px' }}
+                  onClick={() => {
+                    setConfirmReset(false);
+                    setShowValidation(false);
+                    onResetAllData();
+                  }}
+                >
+                  确认清空
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ minHeight: 32, padding: '0 10px' }}
+                  onClick={() => setConfirmReset(false)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(true)}>
+                <Trash2 size={14} />
+                清空本地数据重新建档
+              </button>
+            )}
+          </div>
+
+          <button type="button" className="btn btn-primary" onClick={handleSubmitProfile}>
             <CheckCircle2 size={16} />
-            确认档案并查看今日饮食
+            {hasCompletedOnboarding ? '保存并查看今日饮食' : '完成建档，生成今日方案'}
           </button>
+        </div>
+      </section>
+
+      {/* 典型示例案例（次级体验区，支持一键载入与一键清除） */}
+      <section className="card" ref={demoSectionRef}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+          <h3 className="card-title" style={{ margin: 0 }}>
+            <Sparkles size={17} color="#B8743B" />
+            典型场景示例（仅供参考体验，不会覆盖云端）
+          </h3>
+          {activeDemoId && (
+            <button type="button" className="btn btn-sm btn-accent" onClick={onClearDemo}>
+              <Trash2 size={14} />
+              一键清除当前示例
+            </button>
+          )}
+        </div>
+        <div className="choice-grid choice-grid-2">
+          {DEMO_SCENARIOS.map((demo) => (
+            <button
+              key={demo.id}
+              type="button"
+              className={`choice-card ${activeDemoId === demo.id ? 'selected' : ''}`}
+              onClick={() => {
+                setShowValidation(false);
+                onLoadDemo(demo.id);
+              }}
+            >
+              <strong style={{ fontSize: '0.9rem' }}>{demo.label}</strong>
+              <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>{demo.shortDesc}</span>
+            </button>
+          ))}
         </div>
       </section>
     </div>

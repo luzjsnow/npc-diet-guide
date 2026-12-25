@@ -1,3 +1,4 @@
+import { isProfileComplete } from '../data/presets.ts';
 import type { AppState } from '../types.ts';
 
 const STORAGE_KEY = 'npc_diet_app_state_v1';
@@ -8,7 +9,20 @@ export function loadAppState(): AppState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AppState>;
     if (parsed && parsed.version === 1 && parsed.profile && parsed.todayLog) {
-      return parsed as AppState;
+      // 兼容旧版本本地缓存：缺失 hasCompletedOnboarding 时按是否非示例且必填项完整推断
+      const inferredOnboarded =
+        typeof parsed.hasCompletedOnboarding === 'boolean'
+          ? parsed.hasCompletedOnboarding
+          : parsed.activeDemoId === null && isProfileComplete(parsed.profile);
+      return {
+        ...parsed,
+        hasCompletedOnboarding: inferredOnboarded,
+        history: Array.isArray(parsed.history) ? parsed.history : [],
+        mealChecks: parsed.mealChecks || {},
+        slotOverrides: parsed.slotOverrides || {},
+        groceryChecked: parsed.groceryChecked || {},
+        checkedQuestions: parsed.checkedQuestions || { q_ons: true, q_meds: true },
+      } as AppState;
     }
     return null;
   } catch {

@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Copy, X } from 'lucide-react';
+import { DemoBanner, NeedProfileCard } from './components/DemoBanner.tsx';
 import { Navigation } from './components/Navigation.tsx';
 import { PlanView } from './components/PlanView.tsx';
 import { PrepView } from './components/PrepView.tsx';
 import { ProfileView } from './components/ProfileView.tsx';
 import { SymptomView } from './components/SymptomView.tsx';
 import { TrendView } from './components/TrendView.tsx';
-import { DEMO_SCENARIOS, createDefaultAppState } from './data/presets.ts';
+import {
+  DEMO_SCENARIOS,
+  createBlankAppState,
+  createDefaultAppState,
+  getTodayDateString,
+  isProfileComplete,
+} from './data/presets.ts';
 import { RECIPES } from './data/recipes.ts';
 import {
   calculateLoggedTotals,
@@ -24,12 +31,21 @@ import type {
 } from './types.ts';
 import { loadAppState, saveAppState } from './utils/storage.ts';
 
+function resolveInitialTab(s: AppState): NavTab {
+  if (s.activeDemoId) return 'plan';
+  if (s.hasCompletedOnboarding && isProfileComplete(s.profile)) return 'plan';
+  return 'profile';
+}
+
 export function App() {
   const [state, setState] = useState<AppState>(() => {
     const saved = loadAppState();
     return saved || createDefaultAppState();
   });
-  const [activeTab, setActiveTab] = useState<NavTab>('plan');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    const saved = loadAppState();
+    return resolveInitialTab(saved || createDefaultAppState());
+  });
   const [checklistAlert, setChecklistAlert] = useState<RedFlagAlert | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -49,6 +65,9 @@ export function App() {
 
   const notify = (msg: string) => setToastMsg(msg);
 
+  const profileReady = isProfileComplete(state.profile);
+  const canShowPersonalized = Boolean(state.activeDemoId) || (state.hasCompletedOnboarding && profileReady);
+
   const plan = useMemo(
     () =>
       generateDailyPlan(
@@ -63,40 +82,107 @@ export function App() {
   );
 
   const todayChecks = state.mealChecks[state.todayLog.date];
-  const urgentCount = plan.redFlags.filter((f) => f.level === 'urgent').length;
+  const urgentCount = canShowPersonalized
+    ? plan.redFlags.filter((f) => f.level === 'urgent').length
+    : 0;
 
   const updateProfile = (nextProfile: PatientProfile) => {
     setState((prev) => ({
       ...prev,
-      activeDemoId: null,
+      // 试玩示例时保留示例横幅，直到点击「完成建档」或「一键清除」才正式转为个人档案
       profile: nextProfile,
       todayLog: {
         ...prev.todayLog,
-        todayWeightKg: nextProfile.currentWeightKg,
+        todayWeightKg: nextProfile.currentWeightKg > 0 ? nextProfile.currentWeightKg : null,
       },
       slotOverrides: {},
     }));
   };
 
+  const handleCompleteOnboarding = (nextProfile: PatientProfile) => {
+    const today = getTodayDateString();
+    setState((prev) => {
+      const top = getTopSymptomInfo(prev.todayLog);
+      const wasDemo = Boolean(prev.activeDemoId);
+      const existingHistory = wasDemo ? [] : prev.history;
+      const hasToday = existingHistory.some((r) => r.date === today);
+      const nextHistory = hasToday
+        ? existingHistory.map((item) =>
+            item.date === today ? { ...item, weightKg: nextProfile.currentWeightKg } : item
+          )
+        : [
+            ...existingHistory,
+            {
+              date: today,
+              weightKg: nextProfile.currentWeightKg,
+              intakePercent: prev.todayLog.intakePercent,
+              proteinLoggedG: 0,
+              kcalLogged: 0,
+              topSymptom: top.label,
+              topSeverity: top.severity,
+              hadRedFlag: false,
+            },
+          ];
+
+      return {
+        ...prev,
+        hasCompletedOnboarding: true,
+        activeDemoId: null,
+        profile: nextProfile,
+        todayLog: {
+          ...prev.todayLog,
+          date: today,
+          todayWeightKg: nextProfile.currentWeightKg,
+        },
+        history: nextHistory,
+        mealChecks: wasDemo ? {} : prev.mealChecks,
+        slotOverrides: {},
+      };
+    });
+    setActiveTab('plan');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('建档完成，已为您生成今日饮食规划');
+  };
+
   const updateLog = (nextLog: DailySymptomLog) => {
     setState((prev) => {
       const top = getTopSymptomInfo(nextLog);
-      const nextHistory = prev.history.map((item, idx) =>
-        idx === prev.history.length - 1
-          ? {
-              ...item,
-              weightKg: nextLog.todayWeightKg ?? item.weightKg,
-              intakePercent: nextLog.intakePercent,
-              topSymptom: top.label,
-              topSeverity: top.severity,
-            }
-          : item
-      );
+      const existsIdx = prev.history.findIndex((item) => item.date === nextLog.date);
+      const nextWeight = nextLog.todayWeightKg ?? prev.profile.currentWeightKg;
+      const nextHistory =
+        existsIdx >= 0
+          ? prev.history.map((item, idx) =>
+              idx === existsIdx
+                ? {
+                    ...item,
+                    weightKg: nextWeight,
+                    intakePercent: nextLog.intakePercent,
+                    topSymptom: top.label,
+                    topSeverity: top.severity,
+                  }
+                : item
+            )
+          : nextWeight > 0
+            ? [
+                ...prev.history,
+                {
+                  date: nextLog.date,
+                  weightKg: nextWeight,
+                  intakePercent: nextLog.intakePercent,
+                  proteinLoggedG: 0,
+                  kcalLogged: 0,
+                  topSymptom: top.label,
+                  topSeverity: top.severity,
+                  hadRedFlag: false,
+                },
+              ]
+            : prev.history;
+
       return {
         ...prev,
         todayLog: nextLog,
         profile:
-          nextLog.todayWeightKg !== null
+          nextLog.todayWeightKg !== null && nextLog.todayWeightKg > 0
             ? { ...prev.profile, currentWeightKg: nextLog.todayWeightKg }
             : prev.profile,
         history: nextHistory,
@@ -109,6 +195,7 @@ export function App() {
     if (!demo) return;
     setState((prev) => ({
       ...prev,
+      hasCompletedOnboarding: false,
       activeDemoId: demo.id,
       profile: { ...demo.profile },
       todayLog: {
@@ -120,9 +207,28 @@ export function App() {
       mealChecks: {
         [demo.todayLog.date]: {},
       },
+      groceryChecked: {},
       planSeed: 0,
     }));
-    notify(`已切换至：${demo.label}`);
+    setActiveTab('plan');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify(`已载入${demo.label}（顶部可随时一键清除）`);
+  };
+
+  const handleClearDemo = () => {
+    setState((prev) => createBlankAppState(prev.fontScale));
+    setChecklistAlert(null);
+    setActiveTab('profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('已清除示例案例，请填写您的真实信息建档');
+  };
+
+  const handleResetAllData = () => {
+    setState((prev) => createBlankAppState(prev.fontScale));
+    setChecklistAlert(null);
+    setActiveTab('profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('已清空本地数据，可重新开始建档');
   };
 
   const handleSetMealCheck = (slot: MealSlot, status: MealCheckStatus) => {
@@ -133,15 +239,19 @@ export function App() {
         [slot]: status,
       };
       const nextTotals = calculateLoggedTotals(plan, nextDayChecks);
-      const nextHistory = prev.history.map((item, idx) =>
-        idx === prev.history.length - 1
-          ? {
-              ...item,
-              kcalLogged: nextTotals.kcal,
-              proteinLoggedG: nextTotals.proteinG,
-            }
-          : item
-      );
+      const existsIdx = prev.history.findIndex((item) => item.date === dateKey);
+      const nextHistory =
+        existsIdx >= 0
+          ? prev.history.map((item, idx) =>
+              idx === existsIdx
+                ? {
+                    ...item,
+                    kcalLogged: nextTotals.kcal,
+                    proteinLoggedG: nextTotals.proteinG,
+                  }
+                : item
+            )
+          : prev.history;
       return {
         ...prev,
         mealChecks: {
@@ -199,7 +309,7 @@ export function App() {
   };
 
   const handleCopyAlertNote = async (alert: RedFlagAlert) => {
-    const text = `【鼻咽食康 · 就医沟通记录】\n警示项：${alert.title}\n患者：${state.profile.name}（距化疗第 ${state.profile.daysSinceChemo} 天）\n告知医生要点：${alert.tellDoctor}`;
+    const text = `【鼻咽食康 · 就医沟通记录】\n警示项：${alert.title}\n患者：${state.profile.name || '未填'}（距化疗第 ${state.profile.daysSinceChemo} 天）\n告知医生要点：${alert.tellDoctor}`;
     try {
       await navigator.clipboard.writeText(text);
       notify('就医沟通要点已复制');
@@ -208,14 +318,16 @@ export function App() {
     }
   };
 
+  const goTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="app-shell">
       <Navigation
         activeTab={activeTab}
-        onChangeTab={(tab) => {
-          setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onChangeTab={goTab}
         phase={plan.phase}
         fontScale={state.fontScale}
         onToggleFontScale={() =>
@@ -225,67 +337,104 @@ export function App() {
           }))
         }
         urgentCount={urgentCount}
+        profileReady={canShowPersonalized}
+        isDemo={Boolean(state.activeDemoId)}
       />
 
       <main className="main-area">
-        {activeTab === 'plan' && (
-          <PlanView
-            plan={plan}
-            checks={todayChecks}
-            onSetMealCheck={handleSetMealCheck}
-            onSwapMeal={handleSwapMeal}
-            onRefreshPlan={handleRefreshPlan}
-            onGoSymptoms={() => setActiveTab('symptoms')}
-            onGoTrend={() => setActiveTab('trend')}
-            onOpenChecklist={(alert) => setChecklistAlert(alert)}
-          />
-        )}
-
-        {activeTab === 'symptoms' && (
-          <SymptomView
-            log={state.todayLog}
-            alerts={plan.redFlags}
-            onUpdateLog={updateLog}
-            onGoPlan={() => setActiveTab('plan')}
-            onOpenChecklist={(alert) => setChecklistAlert(alert)}
-          />
-        )}
-
-        {activeTab === 'prep' && (
-          <PrepView
-            plan={plan}
-            groceryChecked={state.groceryChecked}
-            onToggleGrocery={handleToggleGrocery}
-            onClearGroceryChecks={handleClearGroceryChecks}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'trend' && (
-          <TrendView
-            profile={state.profile}
-            todayLog={state.todayLog}
-            history={state.history}
-            plan={plan}
-            todayChecks={todayChecks}
-            checkedQuestions={state.checkedQuestions}
-            onToggleQuestion={handleToggleQuestion}
-            onNotify={notify}
-          />
+        {/* 示例体验模式下全局置顶横幅，随时一键清除 */}
+        {state.activeDemoId && (
+          <div style={{ marginBottom: 14 }}>
+            <DemoBanner activeDemoId={state.activeDemoId} onClearDemo={handleClearDemo} />
+          </div>
         )}
 
         {activeTab === 'profile' && (
           <ProfileView
             profile={state.profile}
             activeDemoId={state.activeDemoId}
+            hasCompletedOnboarding={state.hasCompletedOnboarding}
             onUpdateProfile={updateProfile}
             onLoadDemo={handleLoadDemo}
-            onSaveAndGoPlan={() => {
-              setActiveTab('plan');
-              notify('档案已保存，饮食规划已更新');
-            }}
+            onClearDemo={handleClearDemo}
+            onResetAllData={handleResetAllData}
+            onCompleteOnboarding={handleCompleteOnboarding}
           />
         )}
+
+        {activeTab === 'plan' &&
+          (canShowPersonalized ? (
+            <PlanView
+              plan={plan}
+              checks={todayChecks}
+              onSetMealCheck={handleSetMealCheck}
+              onSwapMeal={handleSwapMeal}
+              onRefreshPlan={handleRefreshPlan}
+              onGoSymptoms={() => goTab('symptoms')}
+              onGoTrend={() => goTab('trend')}
+              onOpenChecklist={(alert) => setChecklistAlert(alert)}
+            />
+          ) : (
+            <NeedProfileCard
+              pageLabel="今日饮食规划"
+              onGoProfile={() => goTab('profile')}
+              onTryDemo={() => handleLoadDemo(DEMO_SCENARIOS[0].id)}
+            />
+          ))}
+
+        {activeTab === 'symptoms' &&
+          (canShowPersonalized ? (
+            <SymptomView
+              log={state.todayLog}
+              alerts={plan.redFlags}
+              onUpdateLog={updateLog}
+              onGoPlan={() => goTab('plan')}
+              onOpenChecklist={(alert) => setChecklistAlert(alert)}
+            />
+          ) : (
+            <NeedProfileCard
+              pageLabel="今日症状速记"
+              onGoProfile={() => goTab('profile')}
+              onTryDemo={() => handleLoadDemo(DEMO_SCENARIOS[0].id)}
+            />
+          ))}
+
+        {activeTab === 'prep' &&
+          (canShowPersonalized ? (
+            <PrepView
+              plan={plan}
+              groceryChecked={state.groceryChecked}
+              onToggleGrocery={handleToggleGrocery}
+              onClearGroceryChecks={handleClearGroceryChecks}
+              onNotify={notify}
+            />
+          ) : (
+            <NeedProfileCard
+              pageLabel="备餐与买菜清单"
+              onGoProfile={() => goTab('profile')}
+              onTryDemo={() => handleLoadDemo(DEMO_SCENARIOS[0].id)}
+            />
+          ))}
+
+        {activeTab === 'trend' &&
+          (canShowPersonalized ? (
+            <TrendView
+              profile={state.profile}
+              todayLog={state.todayLog}
+              history={state.history}
+              plan={plan}
+              todayChecks={todayChecks}
+              checkedQuestions={state.checkedQuestions}
+              onToggleQuestion={handleToggleQuestion}
+              onNotify={notify}
+            />
+          ) : (
+            <NeedProfileCard
+              pageLabel="复盘与复诊摘要"
+              onGoProfile={() => goTab('profile')}
+              onTryDemo={() => handleLoadDemo(DEMO_SCENARIOS[0].id)}
+            />
+          ))}
       </main>
 
       {/* 就诊沟通要点弹窗 */}
