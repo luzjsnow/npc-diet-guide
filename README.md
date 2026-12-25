@@ -1,5 +1,8 @@
 # 鼻咽食康 · 鼻咽癌化疗后饮食规划指导
 
+线上访问地址（独立仓库部署，支持手机浏览器打开及添加到主屏幕离线使用）：
+- https://luzjsnow.github.io/npc-diet-guide/
+
 面向鼻咽癌化疗后（含同步放化疗与诱导/辅助化疗间歇期）患者及照护家属的纯本地静态 Web 应用。所有个人数据仅保存在浏览器 `localStorage` 中，无需账号登录，不上传云端。
 
 > 临床免责声明：本应用仅提供居家日常饮食规划与健康科普参考，参考 CSCO/CACA 肿瘤营养治疗指南与 ESPEN 肿瘤临床营养指南基础区间，不替代执业医师或临床营养师诊疗。
@@ -25,6 +28,9 @@ npm run dev             # 本地开发预览
 npm run build           # 类型检查并构建 dist/
 ```
 
-## 部署说明
+## 自动部署
 
-项目已配置 `base: './'` 与 `.github/workflows/deploy.yml`。推送到 GitHub 仓库的 `main` 分支，并在仓库 `Settings -> Pages -> Build and deployment -> Source` 中选择 **GitHub Actions** 即可自动发布。
+本项目已彻底独立于 `ICU-app` 仓库，通过 GitHub Actions 工作流（`.github/workflows/deploy.yml`）直接从本仓库 `main` 分支构建并发布至 GitHub Pages：
+
+- 每次 `git push origin main` 后约 1 分钟自动更新线上页面。
+- 如需手动触发发布，可在仓库 `Actions -> Deploy to GitHub Pages -> Run workflow` 执行。
